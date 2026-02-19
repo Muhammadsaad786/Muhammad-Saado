@@ -1,0 +1,54 @@
+name: RdpByNTechDz-Admin
+
+on:
+  workflow_dispatch:
+    inputs:
+      ngrok_download_url:
+        description: 'Paste the ngrok Windows-amd64 ZIP direct-download link'
+        required: true
+        default: 'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip'
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+    - name: Download and extract ngrok
+      run: |
+        Invoke-WebRequest -Uri "${{ github.event.inputs.ngrok_download_url }}" -OutFile ngrok.zip
+        Expand-Archive ngrok.zip
+
+    - name: Authenticate ngrok
+      env:
+        NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
+      run: .\ngrok\ngrok.exe authtoken $Env:NGROK_AUTH_TOKEN
+
+    - name: Enable RDP and create admin user
+      run: |
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
+        Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+        New-LocalUser "NTechDz" -Password (ConvertTo-SecureString -AsPlainText "W1nd0ws-P4ssw0rd-2025!" -Force) -FullName "NTechDz User"
+        Add-LocalGroupMember -Group "Remote Desktop Users" -Member "NTechDz"
+        Add-LocalGroupMember -Group "Administrators" -Member "NTechDz"
+
+    - name: Relax RDP security and restart service   # <-- new, separate step
+      run: |
+        # Disable Network Level Authentication
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 0
+        # Force classic RDP security (no TLS negotiation)
+        Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name SecurityLayer -Value 0
+        # Disable UDP transport
+        New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services\Client' -Force | Out-Null
+        New-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services\Client' -Name fClientDisableUDP -Type DWord -Value 1 -Force
+        # Restart Remote Desktop service so the keys apply
+        Restart-Service TermService -Force
+
+    - name: Start RDP tunnel
+      run: |
+        Write-Host "==============================================================="
+        Write-Host "         RDP Connection Details – NTechDz channel"
+        Write-Host "==============================================================="
+        Write-Host "Username:    NTechDz (Administrator)"
+        Write-Host "Password:    W1nd0ws-P4ssw0rd-2025!"
+        Write-Host "Check ngrok log below for the address."
+        Write-Host "==============================================================="
+        .\ngrok\ngrok.exe tcp 127.0.0.1:3389 --log=stdout
